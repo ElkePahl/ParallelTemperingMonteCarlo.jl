@@ -118,7 +118,7 @@ function MultiHistogram(
         eq_cycles = get(metadata, "eq_cycles", nothing)
         if isnothing(eq_cycles)
             @warn "`df` does not have `\"eq_cycles\"` in its metadata. Using `1/6 * num_cycles`."
-            first_used = round(Int, 1/6 * num_cycles)
+            first_used = round(Int, 1 / 6 * num_cycles)
         else
             first_used = parse(Int, eq_cycles) + 1
         end

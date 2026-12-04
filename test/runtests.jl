@@ -191,8 +191,8 @@ end
         (temp1.t_grid[n_traj] - temp1.t_grid[n_traj - 1])
 end
 
-@safetestset "Separated_volume_change" begin
-    include("separated_v_test.jl")
+@safetestset "Volume moves" begin
+    include("volume_move_tests.jl")
 end
 
 @safetestset "RuNNer" begin

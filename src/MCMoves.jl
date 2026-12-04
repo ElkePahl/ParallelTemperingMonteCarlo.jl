@@ -332,8 +332,9 @@ function is_box_size_allowed(trial_config, max_length, max_height, max_asymmetry
     bc = trial_config.boundary_condition
     r0 = max_length / max_height
     ratio = bc.box_length / bc.box_height
-    return bc.box_length ≤ max_length && bc.box_height ≤ max_height
-        r0 / (1 + max_asymmetry) ≤ ratio ≤ r0 * (1 + max_asymmetry)
+    return bc.box_length ≤ max_length &&
+           bc.box_height ≤ max_height &&
+           r0 / (1 + max_asymmetry) ≤ ratio ≤ r0 * (1 + max_asymmetry)
 end
 
 """
@@ -392,8 +393,8 @@ function metropolis_probability(::VolumeChange{true}, mc_state)
 
     probability = exp(
         -delta_h * mc_state.beta +
-            ensemble.n_atoms * log(new_volume / old_volume) +
-            log((new_xy * new_z) / (old_xy * old_z)),
+        ensemble.n_atoms * log(new_volume / old_volume) +
+        log((new_xy * new_z) / (old_xy * old_z)),
     )
     return min(probability, 1.0)
 end
