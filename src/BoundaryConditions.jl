@@ -9,7 +9,7 @@ module BoundaryConditions
 using StaticArrays
 
 export SphericalBC, AbstractBC, PeriodicBC, CubicBC, RhombicBC, RectangularBC
-export check_boundary, long_range_correction, volume, r_cut
+export check_boundary, long_range_correction, volume, r_cut, box_size
 export report_stats
 
 """
@@ -85,11 +85,11 @@ imply a fixed volume.
 volume(::AbstractBC) = missing
 
 """
-    size(::AbstractBC)
+    box_size(::AbstractBC)
 
 Returns the dimensions of the box as a `SVector`. Only needed when volume moves are used.
 """
-size(::AbstractBC) = missing
+box_size(::AbstractBC) = missing
 
 """
     scale_xyz(::AbstractBC, α)

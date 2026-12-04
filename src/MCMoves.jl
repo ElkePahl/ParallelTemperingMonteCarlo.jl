@@ -89,7 +89,7 @@ end
     prob = metropolis_probability(move, mc_state)
     if isnan(prob)
         error("metropolis probability NaN!")
-    elseif isnothing(accept) && rand() ≤ metropolis_probability(move, mc_state)
+    elseif isnothing(accept) && rand() ≤ prob
         swap_config!(move, mc_state)
         return true
     elseif isnothing(accept)
@@ -167,31 +167,6 @@ max move size is determined by `mc_state.max_displ[1]`.
 struct AtomDisplacement{G,S} <: AbstractMove end
 AtomDisplacement(; gaussian=false, scaled=false) = AtomDisplacement{gaussian,scaled}()
 
-function scale_delta_move(
-    ::AtomDisplacement{gaussian,true}, boundary::Union{RectangularBC,RhombicBC}, max_displ
-) where {gaussian}
-    if gaussian
-        relative = @SVector(randn(3))
-    else
-        relative = 2@SVector(rand(3)) .- 1
-    end
-
-    return SVector(
-        (2rand() - 1) * max_displ * boundary.box_length,
-        (2rand() - 1) * max_displ * boundary.box_length,
-        (2rand() - 1) * max_displ * boundary.box_height,
-    )
-end
-function propose_delta_move(
-    ::AtomDisplacement{true,true}, boundary::Union{RectangularBC,RhombicBC}, max_displ
-)
-    return SVector(
-        randn() * max_displ * boundary.box_length,
-        randn() * max_displ * boundary.box_length,
-        randn() * max_displ * boundary.box_height,
-    )
-end
-
 function generate_move!(
     ::AtomDisplacement{gaussian,scaled}, mc_state::MCState
 ) where {gaussian,scaled}
@@ -252,7 +227,7 @@ function generate_move!(::AtomSwap, mc_state::MCState)
 end
 
 """
-    VolumeChange(; separated_volume=false, max_asymmetry=0.1) <: AbstractMove
+    VolumeChange(; separated=false, max_asymmetry=0.1) <: AbstractMove
 
 An [`AbstractMove`](@ref) that changes the volume of the configuration. Only works with the
 [`NPT`](@ref) ensemble. For a MC state `mc_state`,the maximum size of the change is
@@ -260,7 +235,7 @@ controlled by `mc_state.max_displ[2]`. The maximum size of the configuration is 
 by `mc_state.max_boxlength` and `mc_state.max_boxheight`.
 
 ## Keyword arguments
-- `separated_volume`: if true, allow for separate moves in the `xy` and `z`-directions. The
+- `separated`: if true, allow for separate moves in the `xy` and `z`-directions. The
   separated moves are controlled by `mc_state.max_displ[3]` (in `xy`) and
   `mc_state.max_displ[4]` (in `z`).
 - `max_asymmetry`: controls how asymmetric the configuration is allowed to become. It limits
@@ -354,8 +329,6 @@ function metropolis_probability(::VolumeChange{false}, mc_state)
 
     old_volume = volume(mc_state.config.boundary_condition)
     new_volume = volume(mc_state.ensemble_variables.trial_config.boundary_condition)
-    old_length = mc_state.config.boundary_condition.box_length
-    new_length = mc_state.ensemble_variables.trial_config.boundary_condition.box_length
     delta_energy = mc_state.new_en - mc_state.en_tot
     delta_h = delta_energy + ensemble.pressure * (new_volume - old_volume)
     probability = exp(
@@ -469,8 +442,9 @@ function swap_config!(::AtomSwap, mc_state)
 
     #swap en_atom_vec and gmat
     pot_vars = mc_state.potential_variables
-    return pot_vars.en_atom_vec, pot_vars.new_en_atom = pot_vars.new_en_atom,
-    pot_vars.en_atom_vec
+    pot_vars.g_matrix, pot_vars.new_g_matrix = pot_vars.new_g_matrix, pot_vars.g_matrix
+    pot_vars.en_atom_vec, pot_vars.new_en_atom = pot_vars.new_en_atom, pot_vars.en_atom_vec
+    return nothing
 end
 function swap_config!(::VolumeChange{separated}, mc_state) where {separated}
     mc_state.ensemble_variables.volume_move_rejected && return nothing

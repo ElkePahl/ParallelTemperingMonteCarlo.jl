@@ -6,6 +6,9 @@ using Test
 using ParallelTemperingMonteCarlo
 using StaticArrays
 using LinearAlgebra
+using ParallelTemperingMonteCarlo.MCMoves: AtomDisplacement, AtomSwap, VolumeChange
+
+include(joinpath(@__DIR__, "potentialfile.jl"))  # runnerpotential (two species, 4 + 2)
 
 """
     get_enthalpy_change(
@@ -57,7 +60,7 @@ Generate a (uniform) random configuration that fits into boundary condition.
 function generate_config(ensemble, boundary_condition)
     positions = SVector{3,Float64}[]
 
-    while length(positions) < ensemble.n_atoms
+    while length(positions) < sum(ensemble.n_atoms)
         pos = 10 * @SVector(rand(3)) .- 5
         pos = check_boundary(boundary_condition, pos)
         if !isnothing(pos)
@@ -86,58 +89,138 @@ pot_lut = LookupTablePotential(
 )
 
 pot_embedded = EmbeddedAtomPotential(8.482, 4.692, 0.0013597241, 4.724325, 27.561)
+pot_runner_2atom = runnerpotential
+
+"""
+    single_species_runner()
+
+A single-species `RuNNerPotential` built from the Cu network and symmetry-function settings
+in `potentialfile.jl`: 10 radial and 78 angular functions, matching the network's 88 inputs.
+The energies are not physical; the tests only check that cached values stay consistent.
+"""
+function single_species_runner()
+    radial = [
+        RadialType2{Float64}(X[i, 2], X[i, 4], 1, G_value_vec[2(i - 1) + k]) for
+        i in axes(X, 1) for k in 1:2
+    ]
+    angular = [
+        AngularType3{Float64}(v[1], v[2], v[3], 11.338, 1, G_value_vec[10 + 3(j - 1) + k])
+        for (j, v) in enumerate(V) for k in 1:3
+    ]
+    return RuNNerPotential(nnpcu, radial, angular)
+end
+pot_runner = single_species_runner()
+
+# RuNNer is only trained on physical configurations (random ones hit the short-distance
+# guard, which returns a placeholder energy), so use a fixed 6-atom cluster for it.
+function runner_config()
+    positions = [
+        SVector(2.36, 2.36, 0.0),
+        SVector(6.99, 2.33, 0.0),
+        SVector(2.33, 6.99, 0.0),
+        SVector(-2.36, 2.36, 0.0),
+        SVector(-6.99, 2.33, 0.0),
+        SVector(-2.33, 6.99, 0.0),
+    ]
+    return Config(positions, SphericalBC(; radius=8.0))
+end
 
 """
     generate_test_cases(n_atoms)
 
-Generated test cases, combinations of boundary conditions, ensembles and potentials.
+Generate test cases: combinations of boundary conditions, ensembles, potentials and move
+options. Each case is `id => (config, ensemble, potential, move_strategy, max_displ)`, where
+`max_displ` overrides the atom displacement step size unless it is `nothing`.
 """
 function generate_test_cases(n_atoms)
     test_cases = []
-    for ensemble_type in (NPT, NVT)
-        for bc in (
-            SphericalBC(; radius=5.0),
-            CubicBC(5.0),
-            RectangularBC(5.0, 5.0),
-            RhombicBC(5.0, 5.0),
-        )
-            if ensemble_type === NPT
-                if bc isa SphericalBC
-                    continue
-                elseif bc isa CubicBC
-                    ensemble = NPT(n_atoms, 0.01, false)
-                elseif bc isa RectangularBC
-                    for stressed in [true, false]
-                        if stressed
-                            ensemble = NPT(
-                                n_atoms, n_atoms, 1, 0, 50e9, true, [0.05, -0.1], 23.0
-                            )
-                        else
-                            ensemble = NPT(n_atoms, 0.01, true)
-                        end
-                    end
-                elseif bc isa RhombicBC
-                    ensemble = NPT(n_atoms, 0.01, true)
-                end
-            else
-                ensemble = NVT(n_atoms)
-            end
-            for potential in (
-                # TODO: RuNNer
-                pot_ne,
-                potB_ne,
-                pot_lut,
-                pot_embedded,
-            )
-                if !(potential isa AbstractDimerPotential) && ensemble_type === NPT
-                    continue
-                end
-                id = "$ensemble_type, $(nameof(typeof(potential))), $bc"
-                push!(test_cases, id => (bc, ensemble, potential))
-            end
+    function add_case!(config, ensemble, potential; kwargs...)
+        options = isempty(kwargs) ? "" : ", " * join(("$k=$v" for (k, v) in kwargs), ", ")
+        bc = config.boundary_condition
+        volume_type = if !(ensemble isa NPT)
+            ""
+        elseif !ensemble.separated_volume
+            " isotropic"
+        elseif !iszero(ensemble.stress_tensor)
+            " separated+stress"
+        else
+            " separated"
+        end
+        id =
+            "$(nameof(typeof(ensemble)))$volume_type, $(nameof(typeof(potential))), " *
+            "$(nameof(typeof(bc)))$options"
+        # With scaled=true the step is max_displ times the box size; keep it small so
+        # random configurations don't produce near-overlaps whose huge energies make the
+        # incremental energy update lose precision.
+        max_displ = get(kwargs, :scaled, false) ? 0.02 : nothing
+        strategy = MoveStrategy(ensemble; kwargs...)
+        push!(test_cases, id => (config, ensemble, potential, strategy, max_displ))
+        return nothing
+    end
+
+    bcs = (
+        SphericalBC(; radius=5.0),
+        CubicBC(5.0),
+        RectangularBC(5.0, 5.0),
+        RhombicBC(5.0, 5.0),
+    )
+    stressed_npt = NPT(n_atoms, n_atoms, 1, 0, 50e9, true, [0.05, -0.1], 23.0)
+
+    # Dimer and EAM potentials on random configurations.
+    for bc in bcs, potential in (pot_ne, potB_ne, pot_lut, pot_embedded)
+        add_case!(generate_config(NVT(n_atoms), bc), NVT(n_atoms), potential)
+
+        # Volume moves only support dimer potentials.
+        potential isa AbstractDimerPotential || continue
+        ensembles = if bc isa CubicBC
+            (NPT(n_atoms, 0.01, false),)
+        elseif bc isa RectangularBC
+            (NPT(n_atoms, 0.01, false), NPT(n_atoms, 0.01, true), stressed_npt)
+        elseif bc isa RhombicBC
+            (NPT(n_atoms, 0.01, false), NPT(n_atoms, 0.01, true))
+        else
+            ()
+        end
+        for ensemble in ensembles
+            add_case!(generate_config(ensemble, bc), ensemble, potential)
         end
     end
+
+    # Atom displacement options, on one potential and every boundary condition.
+    for bc in bcs, gaussian in (false, true), scaled in (false, true)
+        (gaussian || scaled) || continue  # the default is covered above
+        scaled && bc isa SphericalBC && continue  # scaling needs a box
+        add_case!(generate_config(NVT(n_atoms), bc), NVT(n_atoms), pot_ne; gaussian, scaled)
+    end
+
+    # RuNNer potentials, on a fixed physical cluster.
+    add_case!(runner_config(), NVT(6), pot_runner)
+    add_case!(runner_config(), NVT(6), pot_runner_2atom)
+    add_case!(runner_config(), NNVT([4, 2]; n_atom_swaps=6), pot_runner_2atom)
+
     return test_cases
+end
+
+"""
+    test_cached_variables(mc_state)
+
+Check that the variables cached in `mc_state.potential_variables` match the ones obtained
+by setting up a new state from scratch on the current configuration.
+"""
+function test_cached_variables(mc_state)
+    return test_cached_variables(mc_state, mc_state.potential_variables)
+end
+function test_cached_variables(mc_state, vars)
+    fresh = MCState(mc_state.temp, mc_state.config, mc_state.ensemble, mc_state.potential)
+    fresh_vars = fresh.potential_variables
+    for field in fieldnames(typeof(vars))
+        startswith(string(field), "new_") && continue  # trial-move scratch space
+        if getfield(vars, field) isa AbstractArray
+            @test getfield(vars, field) ≈ getfield(fresh_vars, field)
+        end
+    end
+    @test mc_state.en_tot ≈ fresh.en_tot
+    return nothing
 end
 
 # These tests check that performing (or rejecting) a MC step correctly updates the energy,
@@ -149,12 +232,13 @@ end
     n_traj = 16
     temp = TempGrid{n_traj}(ti, tf)
     old_H_variables = zeros(5)
-    for (id, (boundary_condition, ensemble, potential)) in generate_test_cases(10)
-        config = generate_config(ensemble, boundary_condition)
+    for (id, (config, ensemble, potential, move_strategy, max_displ)) in
+        generate_test_cases(10)
+        boundary_condition = config.boundary_condition
 
         @testset "$id" begin
-            move_strategy = MoveStrategy(ensemble)
             mc_state = MCState(temp.t_grid[5], config, ensemble, potential)
+            isnothing(max_displ) || (mc_state.max_displ[1] = max_displ)
 
             true_dist2 = get_distance2_mat(config)
             @test mc_state.dist2_mat == true_dist2
@@ -192,9 +276,14 @@ end
 
                 @test updated_energy ≈ true_energy
 
+                # The cached potential variables (tangents, EAM components, RuNNer
+                # symmetry functions and atomic energies...) and the total energy must
+                # match a state built from scratch. initialise_energy above reuses the
+                # cached variables, so it cannot catch stale ones.
+                test_cached_variables(mc_state)
+
                 # With these high energy configurations, the energy has a tendency to drift
                 # a bit. Resetting it to the correct energy fixes the issue.
-                # TODO: this should probably also be done by the MC algorithm
 
                 mc_state.en_tot = true_energy
                 if typeof(ensemble) === NPT && boundary_condition isa RectangularBC
@@ -229,7 +318,10 @@ end
                         old_H_variables[4]::Float64,
                     )
                     true_enthalpy_change = hamiltonian_enthalpy - old_H_variables[5]
-                    @test true_enthalpy_change ≈ enthalpy_change
+                    # The enthalpy is large (high pressure), so its difference between
+                    # steps loses digits to cancellation: scale the tolerance to it.
+                    @test true_enthalpy_change ≈ enthalpy_change rtol = sqrt(eps()) atol =
+                        1e-13 * abs(hamiltonian_enthalpy)
                     old_H_variables = [
                         current_energy,
                         current_volume,

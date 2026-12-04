@@ -251,7 +251,7 @@ end
 end
 
 @safetestset "Move consistency" begin
-    include("move-consistency.jl")
+    include("move_consistency.jl")
 end
 
 @safetestset "Statistic tracking" begin
