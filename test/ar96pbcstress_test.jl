@@ -143,8 +143,8 @@ pos_ne96_fcc = [            # we convert from Ne to Ar after.
     [14.09617368, 8.13842967, 12.78830846],
 ]
 
-pos_ar96 = pos_ne96_fcc * AtoBohr * 3.7782/3.0985
-box_length = 15.6624152 * 2 * 3.7782/3.0985 * AtoBohr
+pos_ar96 = pos_ne96_fcc * AtoBohr * 3.7782 / 3.0985
+box_length = 15.6624152 * 2 * 3.7782 / 3.0985 * AtoBohr
 reference_length = 23.0
 boundary_condition = RectangularBC(box_length, box_length)
 #we start with a cubic box, but we need it to be able to deform, so use RBC instead of CBC.
@@ -163,7 +163,7 @@ for run in 1:1
             n_atoms,
             pressure;
             separated_volume=separated_volume,
-            stress_tensor=[-stress/2, stress],
+            stress_tensor=[-stress / 2, stress],
             reference_length=reference_length,
         )
         mc_states, results = ptmc_run!(
