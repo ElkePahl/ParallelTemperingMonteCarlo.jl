@@ -408,7 +408,7 @@ function metropolis_probability(::VolumeChange{false}, mc_state)
     delta_energy = mc_state.new_en - mc_state.en_tot
     delta_h = delta_energy + ensemble.pressure * (new_volume - old_volume)
     probability = exp(
-        -delta_h * mc_state.beta + (ensemble.n_atoms + 1) * log(new_length / old_length)
+        -delta_h * mc_state.beta + (ensemble.n_atoms + 1) * log(new_volume / old_volume)
     )
     return min(probability, 1.0)
 end
@@ -440,7 +440,8 @@ function metropolis_probability(::VolumeChange{true}, mc_state)
 
     probability = exp(
         -delta_h * mc_state.beta +
-        (ensemble.n_atoms + 1) * log((new_xy * new_z) / (old_xy * old_z)),
+            ensemble.n_atoms * log(new_volume / old_volume) +
+            log((new_xy * new_z) / (old_xy * old_z)),
     )
     return min(probability, 1.0)
 end
