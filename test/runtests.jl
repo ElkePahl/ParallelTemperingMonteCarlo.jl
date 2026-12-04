@@ -91,17 +91,6 @@ end
     d2mat = get_distance2_mat(conf2)
     @test d2mat[1, 3] == 36.0
     @test d2mat[2, 1] == d2mat[1, 2]
-
-    max_v = 0.1
-    trial_config, scale = MCMoves.volume_change_xyz(conf2, max_v, 50)
-    @test trial_config.boundary_condition.box_length / bc.box_length <=
-        exp(0.5 * max_v)^(1 / 3)
-    @test trial_config.boundary_condition.box_length / bc.box_length >=
-        exp(-0.5 * max_v)^(1 / 3)
-    @test abs(
-        trial_config.boundary_condition.box_length / bc.box_length -
-        trial_config[1][1] / v1[1],
-    ) <= 10^(-15)
 end
 
 @testset "Config_rhombic" begin
@@ -127,21 +116,6 @@ end
     d2mat = get_distance2_mat(conf2)
     @test d2mat[1, 3] == 36.0
     @test d2mat[2, 1] == d2mat[1, 2]
-
-    max_v = 0.1
-    trial_config, scale = MCMoves.volume_change_xyz(conf2, max_v, 50)
-    @test trial_config.boundary_condition.box_length / bc.box_length <=
-        exp(0.5 * max_v)^(1 / 3)
-    @test trial_config.boundary_condition.box_length / bc.box_length >=
-        exp(-0.5 * max_v)^(1 / 3)
-    @test abs(
-        trial_config.boundary_condition.box_length / bc.box_length -
-        trial_config[1][1] / v1[1],
-    ) <= 10^(-15)
-    @test abs(
-        trial_config.boundary_condition.box_length / bc.box_length -
-        trial_config.boundary_condition.box_height / bc.box_height,
-    ) <= 10^(-15)
 end
 
 @safetestset "Configuration presets" begin

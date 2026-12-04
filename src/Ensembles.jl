@@ -161,6 +161,7 @@ mutable struct NPTVariables{T} <: AbstractEnsembleVariables
     trial_config::Config
     new_dist2_mat::Matrix{T}
     xy_or_z::Int
+    volume_move_rejected::Bool
 end
 
 #---------------------------------------------------------------------#
@@ -235,6 +236,7 @@ function set_ensemble_variables(config::Config{T}, ensemble::NPT) where {T}
         deepcopy(config),
         zeros(ensemble.n_atoms, ensemble.n_atoms),
         0,
+        false,
     )
 end
 function set_ensemble_variables(config::Config{T}, ensemble::NNVT) where {T}

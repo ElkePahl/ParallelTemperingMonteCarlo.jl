@@ -1,7 +1,6 @@
 using ParallelTemperingMonteCarlo
 using Random, Test, StaticArrays
-using ParallelTemperingMonteCarlo.MCMoves:
-    volume_change_xy, volume_change_z, VolumeChange, generate_move!
+using ParallelTemperingMonteCarlo.MCMoves: VolumeChange, generate_move!
 
 @testset "separated_scale" begin
     v1 = SVector(1.0, 2.0, 3.0)
@@ -21,14 +20,6 @@ end
     v3 = SVector(0.0, 1.0, 0.0)
     bc = RhombicBC(10.0, 10.0)
     conf = Config([v1, v2, v3], bc)
-
-    trial_config_xy, scale1 = MCMoves.volume_change_xy(conf, 0.1, 12.0, 12.0, 0.1)
-    @test trial_config_xy[1][1] == conf[1][1] * scale1
-    @test trial_config_xy[1][3] == conf[1][3]
-
-    trial_config_z, scale2 = MCMoves.volume_change_z(conf, 0.1, 12.0, 12.0, 0.1)
-    @test trial_config_z[1][1] == conf[1][1]
-    @test abs(trial_config_z[1][3] - conf[1][3] / scale2) < 1e-12
 end
 
 @testset "rhombic_v_changes_elj" begin

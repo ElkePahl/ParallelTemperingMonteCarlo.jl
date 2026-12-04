@@ -273,119 +273,67 @@ end
 VolumeChange(; separated=false, max_asymmetry=0.1) = VolumeChange{separated}(max_asymmetry)
 
 function generate_move!(::VolumeChange{false}, mc_state)
-    mc_state.ensemble_variables.trial_config, scale = volume_change_xyz(
-        mc_state.config, mc_state.max_displ[2], mc_state.max_boxlength
-    )
-    if mc_state.potential_variables isa DimerPotentialBVariables
-        mc_state.potential_variables.new_tan_mat .= mc_state.potential_variables.tan_mat
-    end
+    scale = exp((rand() - 0.5) * mc_state.max_displ[2] / 3)
+    trial_config = scale_xyz(mc_state.config, scale)
 
-    # Recalculating the distance matrix is necessary even on uniform moves. scaling it can
-    # cause numerical issues.
-    get_distance2_mat!(
-        mc_state.ensemble_variables.new_dist2_mat, mc_state.ensemble_variables.trial_config
-    )
+    if trial_config.boundary_condition.box_length > mc_state.max_boxlength
+        mc_state.ensemble_variables.volume_move_rejected = true
+    else
+        mc_state.ensemble_variables.volume_move_rejected = false
+        mc_state.ensemble_variables.trial_config = trial_config
+        if mc_state.potential_variables isa DimerPotentialBVariables
+            mc_state.potential_variables.new_tan_mat .= mc_state.potential_variables.tan_mat
+        end
+
+        # Recalculating the distance matrix is necessary even on uniform moves. scaling it
+        # can cause numerical issues.
+        get_distance2_mat!(
+            mc_state.ensemble_variables.new_dist2_mat,
+            mc_state.ensemble_variables.trial_config,
+        )
+    end
     return nothing
 end
 
 function generate_move!(vol_move::VolumeChange{true}, mc_state)
     # z-direction with probability 1/3, xy-direction with probability 2/3
-    if rand(1:3) == 1
-        mc_state.ensemble_variables.xy_or_z = 2
-        mc_state.ensemble_variables.trial_config, scale = volume_change_z(
-            mc_state.config,
-            mc_state.max_displ[4],
-            mc_state.max_boxlength,
-            mc_state.max_boxheight,
-            vol_move.max_asymmetry,
-        )
-    else
+    if rand(1:3) > 1
         mc_state.ensemble_variables.xy_or_z = 1
-        mc_state.ensemble_variables.trial_config, scale = volume_change_xy(
-            mc_state.config,
-            mc_state.max_displ[3],
-            mc_state.max_boxlength,
-            mc_state.max_boxheight,
-            vol_move.max_asymmetry,
-        )
+        scale = exp((rand() - 0.5) * mc_state.max_displ[3] / 2)
+        trial_config = scale_xy(mc_state.config, scale)
+    else
+        mc_state.ensemble_variables.xy_or_z = 2
+        scale = exp((rand() - 0.5) * mc_state.max_displ[4])
+        trial_config = scale_z(mc_state.config, scale)
     end
 
-    if mc_state.potential_variables isa DimerPotentialBVariables
-        get_tantheta_mat!(
-            mc_state.potential_variables.new_tan_mat,
+    if !is_box_size_allowed(
+        trial_config, mc_state.max_boxlength, mc_state.max_boxheight, vol_move.max_asymmetry
+    )
+        mc_state.ensemble_variables.volume_move_rejected = true
+    else
+        mc_state.ensemble_variables.volume_move_rejected = false
+        mc_state.ensemble_variables.trial_config = trial_config
+        if mc_state.potential_variables isa DimerPotentialBVariables
+            get_tantheta_mat!(
+                mc_state.potential_variables.new_tan_mat,
+                mc_state.ensemble_variables.trial_config,
+            )
+        end
+        get_distance2_mat!(
+            mc_state.ensemble_variables.new_dist2_mat,
             mc_state.ensemble_variables.trial_config,
         )
     end
-    get_distance2_mat!(
-        mc_state.ensemble_variables.new_dist2_mat, mc_state.ensemble_variables.trial_config
-    )
     return nothing
 end
 
-"""
-    volume_change_xyz(conf::Config, bc, max_vchange::Real, max_length::Real)
-
-Scale the whole configuration, including positions and the box length by a random amount.
-Returns the trial configuration.
-"""
-function volume_change_xyz(conf::Config, max_vchange, max_length)
-    scale = exp((rand() - 0.5) * max_vchange)^(1 / 3)
-    if conf.boundary_condition.box_length >= max_length && scale > 1.0
-        scale = 1.0
-    end
-
-    trial_config = scale_xyz(conf, scale)
-    return trial_config, scale
-end
-
-"""
-    volume_change_xy(conf, max_vchange, max_length, max_height, max_asymmetry)
-
-Scale the whole configuration, including positions and the box length by a random amount in
-the ``x`` and ``y`` directions.
-
-Returns the trial configuration and the amount it was scaled by.
-"""
-function volume_change_xy(conf::Config, max_vchange, max_length, max_height, max_asymmetry)
-    scale = exp((rand() - 0.5) * max_vchange)^(1 / 2)
-    lh_ratio = conf.boundary_condition.box_length / conf.boundary_condition.box_height
-    initial_ratio = max_length / max_height
-
-    if lh_ratio >= initial_ratio * (1.0 + max_asymmetry) && scale > 1.0
-        scale = 1 / scale
-    elseif lh_ratio <= initial_ratio / (1 + max_asymmetry) && scale < 1.0
-        scale = 1 / scale
-    end
-    if conf.boundary_condition.box_length >= max_length && scale > 1.0
-        scale = 1 / scale
-    end
-
-    return scale_xy(conf, scale), scale
-end
-
-"""
-    volume_change_z(conf::Config, max_vchange, max_length, max_height, max_asymmetry)
-
-Scale the whole configuration, including positions and the box length by a random amount in
-the ``z`` direction.
-
-Returns the trial configuration and the amount it was scaled by.
-"""
-function volume_change_z(conf::Config, max_vchange, max_length, max_height, max_asymmetry)
-    scale = exp((rand() - 0.5) * max_vchange)
-    lh_ratio = conf.boundary_condition.box_length / conf.boundary_condition.box_height
-    init_ratio = max_length / max_height
-
-    if lh_ratio <= init_ratio * (1 + max_asymmetry) && scale > 1.0
-        scale = 1 / scale
-    elseif lh_ratio >= init_ratio / (1 + max_asymmetry) && scale < 1.0
-        scale = 1 / scale
-    end
-    if conf.boundary_condition.box_height >= max_height && scale > 1.0
-        scale = 1 / scale
-    end
-
-    return scale_z(conf, scale), 1 / scale
+function is_box_size_allowed(trial_config, max_length, max_height, max_asymmetry)
+    bc = trial_config.boundary_condition
+    r0 = max_length / max_height
+    ratio = bc.box_length / bc.box_height
+    return bc.box_length ≤ max_length && bc.box_height ≤ max_height
+        r0 / (1 + max_asymmetry) ≤ ratio ≤ r0 * (1 + max_asymmetry)
 end
 
 """
@@ -399,6 +347,8 @@ function metropolis_probability(::Union{AtomDisplacement,AtomSwap}, mc_state)
     return min(exp(-delta_energy * mc_state.beta), 1.0)
 end
 function metropolis_probability(::VolumeChange{false}, mc_state)
+    mc_state.ensemble_variables.volume_move_rejected && return 0.0 # move was invalid
+
     ensemble = mc_state.ensemble::NPT
 
     old_volume = volume(mc_state.config.boundary_condition)
@@ -413,6 +363,8 @@ function metropolis_probability(::VolumeChange{false}, mc_state)
     return min(probability, 1.0)
 end
 function metropolis_probability(::VolumeChange{true}, mc_state)
+    mc_state.ensemble_variables.volume_move_rejected && return 0.0 # move was invalid
+
     ensemble = mc_state.ensemble::NPT
 
     reference_length = ensemble.reference_length
@@ -473,13 +425,15 @@ function get_energy!(::AtomSwap, mc_state)
     )
 end
 function get_energy!(::VolumeChange, mc_state)
-    return mc_state.new_en = dimer_energy_config(
-        mc_state.ensemble_variables.trial_config,
-        mc_state.ensemble_variables.new_dist2_mat,
-        mc_state.potential_variables,
-        mc_state.potential;
-        new=true,
-    )
+    if !mc_state.ensemble_variables.volume_move_rejected
+        return mc_state.new_en = dimer_energy_config(
+            mc_state.ensemble_variables.trial_config,
+            mc_state.ensemble_variables.new_dist2_mat,
+            mc_state.potential_variables,
+            mc_state.potential;
+            new=true,
+        )
+    end
 end
 
 function swap_config!(::AtomDisplacement, mc_state)
@@ -518,6 +472,8 @@ function swap_config!(::AtomSwap, mc_state)
     pot_vars.en_atom_vec
 end
 function swap_config!(::VolumeChange{separated}, mc_state) where {separated}
+    mc_state.ensemble_variables.volume_move_rejected && return nothing
+
     trial_config = mc_state.ensemble_variables.trial_config
 
     # TODO: swap instead of copying
